@@ -1,6 +1,6 @@
 {
   "name": "react-native-nitro-http-server",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "description": "React Native HTTP Server with Nitro Modules",
   "repository": {
     "type": "git",
@@ -16,7 +16,7 @@
   "types": "./lib/index.d.ts",
   "react-native": "src/index.ts",
   "scripts": {
-    "one": "yarn copy-clib && yarn build && yarn pack",
+    "one": "COPYFILE_DISABLE=1 yarn copy-clib && yarn build && COPYFILE_DISABLE=1 yarn pack",
     "build": "npx nitrogen@0.35.0 && tsc",
     "prepare": "npm run build",
     "test": "echo \"Error: no test specified\" && exit 1",
@@ -24,7 +24,7 @@
     "test:rust": "cd rust-bundle && cargo test",
     "copy-clib": "npm run copy-clib-android && npm run copy-clib-ios && npm run copy-clib-mac",
     "copy-clib-android": "mkdir -p android/libs/arm64-v8a android/libs/armeabi-v7a android/libs/x86 android/libs/x86_64 && cp rust-bundle/target/universal/android/arm64-v8a/librn_http_server.so android/libs/arm64-v8a/ && cp rust-bundle/target/universal/android/armeabi-v7a/librn_http_server.so android/libs/armeabi-v7a/ && cp rust-bundle/target/universal/android/x86/librn_http_server.so android/libs/x86/ && cp rust-bundle/target/universal/android/x86_64/librn_http_server.so android/libs/x86_64/ && cp rust-bundle/include/rn_http_server.h cpp/",
-    "copy-clib-ios": "rm -rf ios/Frameworks/RNHttpServer.xcframework && cp -R rust-bundle/target/xcframework/RNHttpServer.xcframework ios/Frameworks/",
+    "copy-clib-ios": "rm -rf ios/Frameworks/RNHttpServer.xcframework && cp -RX rust-bundle/target/xcframework/RNHttpServer.xcframework ios/Frameworks/ && find ios/Frameworks/RNHttpServer.xcframework -name '._*' -delete",
     "copy-clib-mac": "mkdir -p mac && cp rust-bundle/target/release/librn_http_server.a mac/ && cp rust-bundle/include/rn_http_server.h cpp/",
     "postinstall": "node scripts/fix-symlinks.js"
   },
