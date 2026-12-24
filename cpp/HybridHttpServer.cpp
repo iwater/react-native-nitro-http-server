@@ -41,6 +41,10 @@ struct ServerContext {
 
 static ServerContext *g_serverContext = nullptr;
 static std::mutex g_contextMutex;
+// Serializes native start/stop transitions so an older stop() cannot clear
+// g_serverContext->handler after a newer start() has already installed one.
+// Lock order: always acquire g_lifecycleMutex before g_contextMutex.
+static std::mutex g_lifecycleMutex;
 
 // ==================== iOS 后台任务管理 ====================
 static std::atomic<bool> g_serverRunning{false};
@@ -201,23 +205,32 @@ static void c_request_callback(::HttpRequest *cRequest) {
     return;
   }
 
+  std::string requestId;
+  if (cRequest->request_id) {
+    requestId = std::string(cRequest->request_id);
+  }
+
   HandlerType handler;
   {
     std::lock_guard<std::mutex> lock(g_contextMutex);
     if (!g_serverContext || !g_serverContext->handler) {
+      if (!requestId.empty()) {
+        HttpResponse errorResp;
+        errorResp.statusCode = 503;
+        errorResp.body = "Service Unavailable: server handler is not available";
+        extractAndSendResponse(requestId, errorResp);
+      }
       free_http_request(cRequest);
       return;
     }
     handler = g_serverContext->handler;
   }
 
+  bool responseScheduled = false;
   try {
     // 转换 C 结构体到 C++ 结构体
     HttpRequest request;
-
-    if (cRequest->request_id) {
-      request.requestId = std::string(cRequest->request_id);
-    }
+    request.requestId = requestId;
 
     if (cRequest->method) {
       request.method = std::string(cRequest->method);
@@ -339,8 +352,7 @@ static void c_request_callback(::HttpRequest *cRequest) {
     // std::cout << "[HTTP Server] Received request: " << request.method << " "
     //           << request.path << ", ID: " << request.requestId << std::endl;
 
-    // 保存 requestId 用于后续响应
-    std::string requestId = request.requestId;
+    // 保存 requestId 用于后续响应 (already copied above)
 
     // 调用 JavaScript 回调
     auto responsePromise = handler(request);
@@ -381,9 +393,24 @@ static void c_request_callback(::HttpRequest *cRequest) {
           errorResp.body = "Internal Server Error";
           extractAndSendResponse(requestId, errorResp);
         });
+    responseScheduled = true;
 
   } catch (const std::exception &e) {
     std::cerr << "Error in c_request_callback: " << e.what() << std::endl;
+    if (!responseScheduled && !requestId.empty()) {
+      HttpResponse errorResp;
+      errorResp.statusCode = 500;
+      errorResp.body = std::string("Internal Server Error: ") + e.what();
+      extractAndSendResponse(requestId, errorResp);
+    }
+  } catch (...) {
+    std::cerr << "Unknown error in c_request_callback" << std::endl;
+    if (!responseScheduled && !requestId.empty()) {
+      HttpResponse errorResp;
+      errorResp.statusCode = 500;
+      errorResp.body = "Internal Server Error";
+      extractAndSendResponse(requestId, errorResp);
+    }
   }
 
   // 释放 C 请求资源
@@ -407,6 +434,7 @@ std::shared_ptr<Promise<double>> HybridHttpServer::start(
     const std::optional<std::string> &host,
     std::optional<double> workerThreads) {
   return Promise<double>::async([port, handler, host, workerThreads]() -> double {
+    std::lock_guard<std::mutex> lifecycleLock(g_lifecycleMutex);
     // 创建或更新全局上下文
     {
       std::lock_guard<std::mutex> lock(g_contextMutex);
@@ -477,6 +505,7 @@ HybridHttpServer::sendResponse(const std::string &requestId,
 
 std::shared_ptr<Promise<void>> HybridHttpServer::stop() {
   return Promise<void>::async([]() {
+    std::lock_guard<std::mutex> lifecycleLock(g_lifecycleMutex);
     stop_server();
 
     g_serverRunning = false;
@@ -590,6 +619,7 @@ std::shared_ptr<Promise<double>> HybridHttpServer::startAppServer(
         const HttpRequest &)> &handler,
     const std::optional<std::string> &host) {
   return Promise<double>::async([port, rootDir, handler, host]() -> double {
+    std::lock_guard<std::mutex> lifecycleLock(g_lifecycleMutex);
     // Create or update global context
     {
       std::lock_guard<std::mutex> lock(g_contextMutex);
@@ -619,6 +649,7 @@ std::shared_ptr<Promise<double>> HybridHttpServer::startAppServer(
 
 std::shared_ptr<Promise<void>> HybridHttpServer::stopAppServer() {
   return Promise<void>::async([]() {
+    std::lock_guard<std::mutex> lifecycleLock(g_lifecycleMutex);
     stop_app_server();
     g_serverRunning = false;
     g_serverPort = 0;
@@ -638,6 +669,7 @@ std::shared_ptr<Promise<double>> HybridHttpServer::startServerWithConfig(
         const HttpRequest &)> &handler,
     const std::string &configJson, const std::optional<std::string> &host) {
   return Promise<double>::async([port, handler, configJson, host]() -> double {
+    std::lock_guard<std::mutex> lifecycleLock(g_lifecycleMutex);
     // Create or update global context
     {
       std::lock_guard<std::mutex> lock(g_contextMutex);

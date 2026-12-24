@@ -689,22 +689,28 @@ export class ConfigServer {
     }
   }
 
-  async stop(): Promise<void> {
+  stop(): Promise<void> {
     this._intentionallyStopped = true
     this._unregisterAutoRestart()
 
-    // Close tracked WebSocket connections before early-returning on !_isRunning,
-    // because isRunning() may have updated _isRunning to false after a native crash/suspend
-    // while stale JS connection entries are still in the map.
-    await this._closeAllWebSocketConnections()
+    const stopTask = (async () => {
+      // Close tracked WebSocket connections before early-returning on !_isRunning,
+      // because isRunning() may have updated _isRunning to false after a native crash/suspend
+      // while stale JS connection entries are still in the map.
+      await this._closeAllWebSocketConnections()
 
-    if (!this._isRunning) return
+      if (!this._isRunning) return
 
-    await stopWithTracking(HttpServerModule.stopAppServer())
-    this._loopRef.release()
-    this._isRunning = false
-    this._wsEnabled = false
-    this._wsHandlers.clear()
+      await HttpServerModule.stopAppServer()
+      this._loopRef.release()
+      this._isRunning = false
+      this._wsEnabled = false
+      this._wsHandlers.clear()
+    })()
+
+    // Register synchronously before any await so a concurrent start() cannot
+    // observe an empty stop queue during _closeAllWebSocketConnections().
+    return stopWithTracking(stopTask)
   }
 
   async isRunning(): Promise<boolean> {
