@@ -2,6 +2,9 @@
 
 set -e
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ALIGN_SCRIPT="$SCRIPT_DIR/scripts/align_linkedit.py"
+
 echo "🚀 Building React Native Rust HTTP Server with fixes..."
 
 # Parse CLI flags
@@ -108,6 +111,11 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
             echo "❌ Failed to build for $target"
             exit 1
         fi
+
+        # Xcode 27's ld-prime rejects dylibs whose LC_SYMTAB string pool is not
+        # 8-byte aligned ("mis-aligned LINKEDIT string pool"). Patch it right
+        # after linking so the packaged XCFramework is always linkable.
+        python3 "$ALIGN_SCRIPT" fix "target/$target/release/librn_http_server.dylib"
     done
     
     # Build dynamic frameworks (.dylib) instead of static archives (.a) to avoid symbol conflicts with other Rust modules.
@@ -138,6 +146,15 @@ if [[ $REPLY =~ ^[Yy]$ ]]; then
         target/universal/ios-device/librn_http_server.dylib
     install_name_tool -id @rpath/RNHttpServer.framework/Versions/A/RNHttpServer \
         target/universal/ios-macabi/librn_http_server.dylib
+
+    # Patching/install_name_tool invalidates the linker-generated ad-hoc
+    # signature; re-sign the slices that had one (device slice is unsigned).
+    for dylib in target/universal/ios-sim/librn_http_server.dylib \
+                 target/universal/ios-macabi/librn_http_server.dylib; do
+        if otool -l "$dylib" | grep -q LC_CODE_SIGNATURE; then
+            codesign --force --sign - "$dylib"
+        fi
+    done
         
     echo "  Creating Framework structure..."
     FRAMEWORK_SIM="target/universal/ios-sim/RNHttpServer.framework"
@@ -209,6 +226,7 @@ PLIST
         -output target/xcframework/RNHttpServer.xcframework
     
     if [ $? -eq 0 ]; then
+        find target/xcframework/RNHttpServer.xcframework -name "._*" -delete
         echo "✅ iOS XCFramework built successfully!"
         echo "  XCFramework: target/xcframework/RNHttpServer.xcframework"
         echo ""
@@ -220,6 +238,9 @@ PLIST
         echo "❌ Failed to create XCFramework"
         exit 1
     fi
+
+    echo "  Verifying Mach-O LINKEDIT string pool alignment..."
+    python3 "$ALIGN_SCRIPT" check target/xcframework/RNHttpServer.xcframework
 fi
 
 
