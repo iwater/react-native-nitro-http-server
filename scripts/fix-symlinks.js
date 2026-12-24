@@ -6,7 +6,28 @@ const path = require('path');
  * Yarn v1 often strips or corrupts symlinks in node_modules, which breaks CocoaPods.
  */
 
+function removeAppleDoubleFiles(dir) {
+  if (!fs.existsSync(dir)) {
+    return;
+  }
+
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.name.startsWith('._')) {
+      fs.rmSync(fullPath, { recursive: true, force: true });
+    } else if (entry.isDirectory()) {
+      removeAppleDoubleFiles(fullPath);
+    }
+  }
+}
+
 function fixSymlinks() {
+  const xcframeworkPath = path.resolve(
+    __dirname,
+    '../ios/Frameworks/RNHttpServer.xcframework'
+  );
+  removeAppleDoubleFiles(xcframeworkPath);
+
   const userAgent = process.env.npm_config_user_agent || '';
   const isYarnV1 = userAgent.includes('yarn/1.');
 
