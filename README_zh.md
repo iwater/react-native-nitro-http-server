@@ -235,14 +235,16 @@ const server = await createConfigServer(1234, handler, {
       path: '/',
       prefix: 'Web.bundle/waggle',
       default_index: ['index.html', 'index.htm'], // 可选
+      fallback_404: true, // 可选：未命中时直接返回 404，不进入 JS 回调
     },
   ],
 });
 ```
 
 - **Android**：通过 `AAssetManager` 直接零拷贝读取 APK `assets/`（`NitroHttpServerPackage` 会自动使用 `ApplicationContext.getAssets()` 完成注册）。若音视频等大文件需要 `Range`（206）分段读取，请在业务 App 的 `android/app/build.gradle` 中为对应后缀配置 `noCompress`。
-- **iOS / Mac Catalyst**：内部自动映射到以 `<MainBundle 资源目录>/<prefix>` 为根目录的 `static` mount。
+- **iOS / Mac Catalyst**：通过 CoreFoundation 解析 `<MainBundle 资源目录>/<prefix>`，复用 `StaticFilePlugin::file_response` 流式响应逻辑。
 - 支持 `GET`、`HEAD`、`default_index` 回退、自定义 `headers`、路径穿越拦截、隐藏文件屏蔽（`show_hidden` 默认 `false`），以及单段 `Range` 请求（`206 Partial Content` / `416 Range Not Satisfiable`，响应含 `Accept-Ranges: bytes`）。
+- **未命中行为（`static` / `zip` / `asset` 统一语义）**：三个只读挂载在文件/条目未命中时默认均透传（`PassThrough`）给后续插件或 JS 回调；设置 `fallback_404: true` 后直接返回 `404 Not Found`，不再进入 JS 回调。
 
 ### CORS 与挂载点自定义响应头
 
@@ -769,8 +771,9 @@ interface WebDavMount {
 
 interface ZipMount {
   type: 'zip';
-  path: string;      // 挂载点，如 "/zip"
-  zip_file: string;  // Zip 文件路径
+  path: string;           // 挂载点，如 "/zip"
+  zip_file: string;       // Zip 文件路径
+  fallback_404?: boolean; // 未命中时直接返回 404，不透传给 JS 回调（默认 false）
 }
 
 interface UploadMount {
@@ -815,10 +818,11 @@ interface RewriteRule {
 
 interface StaticMount {
   type: 'static';
-  path: string;      // 挂载点，如 "/images"
-  root: string;      // 本地文件系统目录
+  path: string;             // 挂载点，如 "/images"
+  root: string;             // 本地文件系统目录
   dir_list?: DirListConfig;
   default_index?: string[];
+  fallback_404?: boolean;   // 未命中时直接返回 404，不透传给 JS 回调（默认 false）
   // 支持 GET、HEAD 以及 HTTP Range 请求（206 Partial Content / 416 Range Not Satisfiable）
 }
 
@@ -828,6 +832,7 @@ interface AssetMount {
   prefix: string;           // APK assets/（Android）或 MainBundle 资源目录（iOS）内的相对前缀
   default_index?: string[]; // 默认首页文件名（默认 ['index.html', 'index.htm']）
   show_hidden?: boolean;    // 是否允许访问隐藏文件/目录（默认 false）
+  fallback_404?: boolean;   // 未命中时直接返回 404，不透传给 JS 回调（默认 false）
   // 支持 GET、HEAD 以及 HTTP Range 请求（206 Partial Content / 416 Range Not Satisfiable）
 }
 

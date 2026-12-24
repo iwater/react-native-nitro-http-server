@@ -107,20 +107,35 @@ fn test_zip_mount_plugin_content_reading() {
              panic!("Should Handle nested file");
         }
         
-        // 3. Not found
+        // 3. Not found passes through by default, returns 404 when fallback_404 is enabled
+        let req_miss = Request::builder()
+            .uri("/zip/not_exist.txt")
+            .method(Method::GET)
+            .body(Body::empty())
+            .unwrap();
+
+        match plugin.handle_request(req_miss).await.unwrap() {
+            crate::plugins::PluginAction::PassThrough(_) => {}
+            crate::plugins::PluginAction::Handled(resp) => {
+                panic!("Expected PassThrough by default, got {}", resp.status());
+            }
+        }
+
+        plugin
+            .on_load(&serde_json::json!({ "fallback_404": true }))
+            .unwrap();
         let req_404 = Request::builder()
             .uri("/zip/not_exist.txt")
             .method(Method::GET)
             .body(Body::empty())
             .unwrap();
-            
-        if let Ok(crate::plugins::PluginAction::Handled(resp)) = plugin.handle_request(req_404).await {
-            assert_eq!(resp.status(), 404);
-        } else {
-            // It might pass through? Or handle with 404? 
-            // Usually static handlers return 404 if path matches mount but file missing.
-            // Let's see implementation behavior.
-             panic!("Should Handle missing file (as 404 or similar) or PassThrough depending on impl");
+        match plugin.handle_request(req_404).await.unwrap() {
+            crate::plugins::PluginAction::Handled(resp) => {
+                assert_eq!(resp.status(), 404);
+            }
+            crate::plugins::PluginAction::PassThrough(_) => {
+                panic!("Expected Handled(404) when fallback_404 is true");
+            }
         }
     });
 }
@@ -157,10 +172,10 @@ async fn test_zip_mount_slash_mount_root_request_does_not_panic() {
 
     let action = plugin.handle_request(t14_get("/zip")).await;
     match action {
+        Ok(crate::plugins::PluginAction::PassThrough(_)) => {}
         Ok(crate::plugins::PluginAction::Handled(resp)) => {
-            assert_eq!(resp.status(), 404, "mount root has no zip entry -> 404");
+            panic!("expected PassThrough by default, got {}", resp.status());
         }
-        Ok(_) => panic!("expected Handled"),
         Err(e) => panic!("unexpected error: {}", e),
     }
 

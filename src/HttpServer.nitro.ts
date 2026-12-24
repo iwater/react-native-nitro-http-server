@@ -39,6 +39,8 @@ export interface WebDavMount extends BaseMount {
 export interface ZipMount extends BaseMount {
     type: 'zip'
     zip_file: string
+    /** Return `404 Not Found` directly instead of passing through to the JS callback when an entry is missing (default: `false`). */
+    fallback_404?: boolean
 }
 
 export interface DirListConfig {
@@ -51,6 +53,8 @@ export interface StaticMount extends BaseMount {
     root: string
     dir_list?: DirListConfig
     default_index?: string[]
+    /** Return `404 Not Found` directly instead of passing through to the JS callback when a file is missing (default: `false`). */
+    fallback_404?: boolean
 }
 
 /**
@@ -66,6 +70,8 @@ export interface AssetMount extends BaseMount {
     default_index?: string[]
     /** Allow serving dotfiles / dot-directories (default: `false`). */
     show_hidden?: boolean
+    /** Return `404 Not Found` directly instead of passing through to the JS callback when an asset is missing (default: `false`). */
+    fallback_404?: boolean
 }
 
 export interface UploadMount extends BaseMount {

@@ -34,6 +34,7 @@ fn get_content_type_for_zip(path: &str) -> String {
 struct ZipMount {
     mount_path: String,
     zip_file_path: PathBuf,
+    fallback_404: bool,
     custom_headers: std::collections::HashMap<String, String>,
     /// Lazily initialized in-memory zip reader (parsed once on first request; retries on failure).
     /// Lazy initialization avoids doing async file I/O inside synchronous `new()` / `on_load()`.
@@ -50,6 +51,7 @@ impl ZipMountPlugin {
             config: Arc::new(Mutex::new(ZipMount {
                 mount_path,
                 zip_file_path: PathBuf::from(zip_file),
+                fallback_404: false,
                 custom_headers: std::collections::HashMap::new(),
                 zip_reader: Arc::new(tokio::sync::OnceCell::new()),
             })),
@@ -91,10 +93,12 @@ impl ZipMountPlugin {
                 .status(200)
                 .header("Content-Type", mime_type)
                 .body(Body::from(content))?))
-        } else {
-             Ok(super::PluginAction::Handled(Response::builder()
+        } else if mount.fallback_404 {
+            Ok(super::PluginAction::Handled(Response::builder()
                 .status(404)
                 .body(Body::from("Not Found in Zip"))?))
+        } else {
+            Ok(super::PluginAction::PassThrough(req))
         }
     }
 }
@@ -121,9 +125,13 @@ impl Plugin for ZipMountPlugin {
             mount.zip_file_path = new_path;
         }
 
+        if let Some(fallback_404) = config.get("fallback_404").and_then(|v| v.as_bool()) {
+            mount.fallback_404 = fallback_404;
+        }
+
         mount.custom_headers = super::parse_custom_headers(config);
         
-        crate::log_info!("Zip mount plugin updated: path={}, file={:?}", mount.mount_path, mount.zip_file_path);
+        crate::log_info!("Zip mount plugin updated: path={}, file={:?}, fallback_404={}", mount.mount_path, mount.zip_file_path, mount.fallback_404);
         Ok(())
     }
 

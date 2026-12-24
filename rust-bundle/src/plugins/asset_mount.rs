@@ -15,6 +15,7 @@ struct AssetMountConfig {
     prefix: String,
     default_index: Vec<String>,
     show_hidden: bool,
+    fallback_404: bool,
     custom_headers: HashMap<String, String>,
 }
 
@@ -25,9 +26,19 @@ impl Default for AssetMountConfig {
             prefix: String::new(),
             default_index: vec!["index.html".to_string(), "index.htm".to_string()],
             show_hidden: false,
+            fallback_404: false,
             custom_headers: HashMap::new(),
         }
     }
+}
+
+fn not_found_response(custom_headers: &HashMap<String, String>) -> Response<Body> {
+    let mut resp = Response::builder()
+        .status(StatusCode::NOT_FOUND)
+        .body(Body::from("404 Not Found"))
+        .unwrap();
+    super::inject_custom_headers(&mut resp, custom_headers);
+    resp
 }
 
 /// Plugin that serves read-only static assets directly from Android APK `assets/`
@@ -304,13 +315,17 @@ impl Plugin for AssetMountPlugin {
         if let Some(show_hidden) = config.get("show_hidden").and_then(|v| v.as_bool()) {
             cfg.show_hidden = show_hidden;
         }
+        if let Some(fallback_404) = config.get("fallback_404").and_then(|v| v.as_bool()) {
+            cfg.fallback_404 = fallback_404;
+        }
 
         cfg.custom_headers = super::parse_custom_headers(config);
 
         crate::log_info!(
-            "Asset mount loaded: mount={}, prefix={}",
+            "Asset mount loaded: mount={}, prefix={}, fallback_404={}",
             cfg.mount_path,
-            cfg.prefix
+            cfg.prefix,
+            cfg.fallback_404
         );
         Ok(())
     }
@@ -359,6 +374,9 @@ impl Plugin for AssetMountPlugin {
                     .body(Body::from("Android AssetManager is not initialized"))
                     .unwrap(),
                 android_asset::AssetReadOutcome::NotFound => {
+                    if cfg.fallback_404 {
+                        return Ok(PluginAction::Handled(not_found_response(&cfg.custom_headers)));
+                    }
                     return Ok(PluginAction::PassThrough(req));
                 }
                 android_asset::AssetReadOutcome::RangeNotSatisfiable {
@@ -435,7 +453,11 @@ impl Plugin for AssetMountPlugin {
             // Keep unused-import lints clean on iOS targets.
             let _ = (parse_byte_range, ByteRange::None, get_content_type);
             let _ = Path::new("");
-            Ok(PluginAction::PassThrough(req))
+            if cfg.fallback_404 {
+                Ok(PluginAction::Handled(not_found_response(&cfg.custom_headers)))
+            } else {
+                Ok(PluginAction::PassThrough(req))
+            }
         }
 
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -444,7 +466,11 @@ impl Plugin for AssetMountPlugin {
             // Keep unused-import lints clean on non-mobile targets.
             let _ = (parse_byte_range, ByteRange::None, get_content_type);
             let _ = Path::new("");
-            Ok(PluginAction::PassThrough(req))
+            if cfg.fallback_404 {
+                Ok(PluginAction::Handled(not_found_response(&cfg.custom_headers)))
+            } else {
+                Ok(PluginAction::PassThrough(req))
+            }
         }
     }
 
@@ -620,6 +646,36 @@ mod tests {
                 }
                 PluginAction::PassThrough(_) => panic!("expected 403 Handled for {}", uri),
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_asset_mount_plugin_fallback_404() {
+        let plugin = AssetMountPlugin::new("/asset".to_string(), "test_web".to_string());
+        let req = Request::builder().uri("/asset/missing.js").method("GET").body(Body::empty()).unwrap();
+        match plugin.handle_request(req).await.unwrap() {
+            PluginAction::PassThrough(_) => {}
+            PluginAction::Handled(resp) => panic!("expected PassThrough by default, got {}", resp.status()),
+        }
+
+        plugin
+            .on_load(&serde_json::json!({
+                "path": "/asset",
+                "prefix": "test_web",
+                "fallback_404": true,
+                "headers": { "X-Asset-Fallback": "1" }
+            }))
+            .unwrap();
+        let req = Request::builder().uri("/asset/missing.js").method("GET").body(Body::empty()).unwrap();
+        match plugin.handle_request(req).await.unwrap() {
+            PluginAction::Handled(resp) => {
+                assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+                assert_eq!(
+                    resp.headers().get("X-Asset-Fallback").and_then(|v| v.to_str().ok()),
+                    Some("1")
+                );
+            }
+            PluginAction::PassThrough(_) => panic!("expected 404 Handled when fallback_404 is true"),
         }
     }
 }

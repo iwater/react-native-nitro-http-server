@@ -239,14 +239,16 @@ const server = await createConfigServer(1234, handler, {
       path: '/',
       prefix: 'Web.bundle/waggle',
       default_index: ['index.html', 'index.htm'], // optional
+      fallback_404: true, // optional: return 404 directly instead of passing through to JS handler
     },
   ],
 });
 ```
 
 - **Android**: reads directly from APK `assets/` via `AAssetManager` (auto-registered from `ApplicationContext.getAssets()` inside `NitroHttpServerPackage`). For large media files using `Range` (206) requests, configure `noCompress` for those extensions in your app's `android/app/build.gradle`.
-- **iOS / Mac Catalyst**: automatically maps to a `static` mount rooted at `<MainBundle resources>/<prefix>`.
+- **iOS / Mac Catalyst**: resolves `<MainBundle resources>/<prefix>` via CoreFoundation and serves files using the same `StaticFilePlugin::file_response` pipeline.
 - Supports `GET`, `HEAD`, `default_index` fallback, custom `headers`, path-traversal protection, hidden-file blocking (`show_hidden` defaults to `false`), and single byte-range `Range` requests (`206 Partial Content` / `416 Range Not Satisfiable` with `Accept-Ranges: bytes`).
+- **Missing files (`static` / `zip` / `asset`)**: by default, all three read-only mounts pass through (`PassThrough`) to subsequent plugins or the JS callback when a file/entry is not found. Set `fallback_404: true` to return `404 Not Found` directly without invoking JS.
 
 ### CORS and Per-Mount Custom Headers
 
@@ -778,8 +780,9 @@ interface WebDavMount {
 
 interface ZipMount {
   type: 'zip';
-  path: string;      // Mount path, e.g., "/zip"
-  zip_file: string;  // Zip file path
+  path: string;           // Mount path, e.g., "/zip"
+  zip_file: string;       // Zip file path
+  fallback_404?: boolean; // Return 404 directly on miss instead of passing through to JS (default: false)
 }
 
 interface UploadMount {
@@ -824,10 +827,11 @@ interface RewriteRule {
 
 interface StaticMount {
   type: 'static';
-  path: string;      // Mount path, e.g., "/images"
-  root: string;      // Local file system directory
+  path: string;             // Mount path, e.g., "/images"
+  root: string;             // Local file system directory
   dir_list?: DirListConfig;
   default_index?: string[];
+  fallback_404?: boolean;   // Return 404 directly on miss instead of passing through to JS (default: false)
   // Supports GET, HEAD, and HTTP byte-range requests (206 Partial Content / 416 Range Not Satisfiable)
 }
 
@@ -837,6 +841,7 @@ interface AssetMount {
   prefix: string;           // Directory prefix inside APK assets/ (Android) or MainBundle resources (iOS)
   default_index?: string[]; // Default index filenames (default: ['index.html', 'index.htm'])
   show_hidden?: boolean;    // Allow serving dotfiles / dot-directories (default: false)
+  fallback_404?: boolean;   // Return 404 directly on miss instead of passing through to JS (default: false)
   // Supports GET, HEAD, and HTTP byte-range requests (206 Partial Content / 416 Range Not Satisfiable)
 }
 

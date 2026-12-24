@@ -40,6 +40,7 @@ struct StaticFileConfig {
     canonical_root: Option<PathBuf>,
     dir_list: DirListConfig,
     default_index: Vec<String>,
+    fallback_404: bool,
     custom_headers: std::collections::HashMap<String, String>,
 }
 
@@ -52,6 +53,7 @@ impl Default for StaticFileConfig {
             canonical_root: None,
             dir_list: DirListConfig::default(),
             default_index: vec!["index.html".to_string(), "index.htm".to_string()],
+            fallback_404: false,
             custom_headers: std::collections::HashMap::new(),
         }
     }
@@ -170,14 +172,18 @@ impl Plugin for StaticFilePlugin {
                 }
             }
         }
+
+        if let Some(fallback_404) = config.get("fallback_404").and_then(|v| v.as_bool()) {
+            cfg.fallback_404 = fallback_404;
+        }
         
         cfg.custom_headers = super::parse_custom_headers(config);
 
         // Retry canonicalization in case root_dir was created after new().
         Self::canonical_root_cached(&mut cfg);
 
-        crate::log_info!("Static file plugin loaded: mount={}, root={:?}, enabled={}", 
-            cfg.mount_path, cfg.root_dir, cfg.enabled);
+        crate::log_info!("Static file plugin loaded: mount={}, root={:?}, enabled={}, fallback_404={}", 
+            cfg.mount_path, cfg.root_dir, cfg.enabled, cfg.fallback_404);
         Ok(())
     }
 
@@ -210,7 +216,7 @@ impl Plugin for StaticFilePlugin {
             }
             
             // Let handle_request decide on index / directory listing for the mount root.
-            if sanitized_path.is_empty() {
+            if sanitized_path.is_empty() || config.fallback_404 {
                 return true;
             }
         }
@@ -313,10 +319,14 @@ impl StaticFilePlugin {
             }
         }
 
-        Ok(super::PluginAction::Handled(Response::builder()
-            .status(StatusCode::NOT_FOUND)
-            .body(Body::from("404 Not Found"))
-            .unwrap()))
+        if config.fallback_404 {
+            Ok(super::PluginAction::Handled(Response::builder()
+                .status(StatusCode::NOT_FOUND)
+                .body(Body::from("404 Not Found"))
+                .unwrap()))
+        } else {
+            Ok(super::PluginAction::PassThrough(req))
+        }
     }
 
     async fn generate_directory_listing(

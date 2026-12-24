@@ -73,22 +73,36 @@ fn test_static_file_plugin_serving() {
             panic!("Should handle existing file");
         }
         
-        // 2. Serve non-existent file (PassThrough or 404?)
-        // In StaticFilePlugin logic, if file doesn't exist, it might try directory listing or return 404.
-        // If directory listing is disabled (default?), and no index file found.
-        // Let's check behavior. Usually it returns 404.
+        // 2. Non-existent file passes through by default, returns 404 when fallback_404 is enabled
+        let req_miss = Request::builder()
+            .uri("/static/not_found.html")
+            .method("GET")
+            .body(Body::empty())
+            .unwrap();
+        assert!(!plugin.should_handle(&req_miss));
+        match plugin.handle_request(req_miss).await.unwrap() {
+            crate::plugins::PluginAction::PassThrough(_) => {}
+            crate::plugins::PluginAction::Handled(resp) => {
+                panic!("Expected PassThrough by default, got {}", resp.status());
+            }
+        }
+
+        plugin
+            .on_load(&serde_json::json!({ "fallback_404": true }))
+            .unwrap();
         let req_404 = Request::builder()
             .uri("/static/not_found.html")
             .method("GET")
             .body(Body::empty())
             .unwrap();
-            
-        if let Ok(crate::plugins::PluginAction::Handled(resp)) = plugin.handle_request(req_404).await {
-             // It returns Handled(404) usually
-             assert_eq!(resp.status(), 404);
-        } else {
-             // Or maybe PassThrough if configured to fallback?
-             // Assuming default is strict static serving for mount path.
+        assert!(plugin.should_handle(&req_404));
+        match plugin.handle_request(req_404).await.unwrap() {
+            crate::plugins::PluginAction::Handled(resp) => {
+                assert_eq!(resp.status(), 404);
+            }
+            crate::plugins::PluginAction::PassThrough(_) => {
+                panic!("Expected Handled(404) when fallback_404 is true");
+            }
         }
         
         std::fs::remove_dir_all(&temp_dir).unwrap();
