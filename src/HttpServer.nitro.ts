@@ -53,6 +53,21 @@ export interface StaticMount extends BaseMount {
     default_index?: string[]
 }
 
+/**
+ * Read-only mount for app-bundled assets:
+ * - Android: reads directly from APK `assets/` via `AAssetManager` (zero-copy).
+ * - iOS: automatically maps to a `static` mount rooted at `<MainBundle resources>/<prefix>`.
+ */
+export interface AssetMount extends BaseMount {
+    type: 'asset'
+    /** Directory prefix inside APK `assets/` (Android) or app bundle resources (iOS), e.g. `'Web.bundle/waggle'`. */
+    prefix: string
+    /** Default index filenames for directory-like requests (default: `['index.html', 'index.htm']`). */
+    default_index?: string[]
+    /** Allow serving dotfiles / dot-directories (default: `false`). */
+    show_hidden?: boolean
+}
+
 export interface UploadMount extends BaseMount {
     type: 'upload'
     temp_dir: string
@@ -81,7 +96,7 @@ export interface WebSocketMount extends BaseMount {
     max_message_size?: number
 }
 
-export type Mountable = WebDavMount | ZipMount | StaticMount | UploadMount | BufferUploadMount | RewriteMount | WebSocketMount
+export type Mountable = WebDavMount | ZipMount | StaticMount | AssetMount | UploadMount | BufferUploadMount | RewriteMount | WebSocketMount
 
 export interface CorsConfig {
     /** Allowed origin (default: "*"). */

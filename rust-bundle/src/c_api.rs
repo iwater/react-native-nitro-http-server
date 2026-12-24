@@ -941,3 +941,18 @@ pub extern "C" fn set_cors_config(config_json: *const c_char) {
     };
     crate::cors::set_cors_config_json(json_str);
 }
+
+/// Register the Android `AAssetManager*` pointer for `type: "asset"` mounts.
+/// No-op in terms of behavior on non-Android platforms (stores the pointer safely).
+///
+/// # Safety
+/// On Android, `asset_manager` must be NULL or a valid `AAssetManager*` whose backing
+/// Java `AssetManager` is kept alive via a JNI GlobalRef.
+#[no_mangle]
+pub extern "C" fn set_android_asset_manager(asset_manager: *mut std::ffi::c_void) {
+    crate::global::ANDROID_ASSET_MANAGER.store(asset_manager, std::sync::atomic::Ordering::Release);
+    crate::log_info!(
+        "Android AssetManager {}",
+        if asset_manager.is_null() { "cleared" } else { "registered" }
+    );
+}

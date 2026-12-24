@@ -1,10 +1,15 @@
 use std::collections::HashMap;
+use std::ffi::c_void;
 use std::sync::{Mutex};
-use std::sync::atomic::{AtomicU8, AtomicU64};
+use std::sync::atomic::{AtomicPtr, AtomicU8, AtomicU64};
 use once_cell::sync::Lazy;
 use tokio::sync::oneshot;
 
 use crate::types::{ResponseData, RequestBodyData, StreamingResponseData, ResponseChunkAccumulator, RequestAbortedCallback};
+
+/// Global Android `AAssetManager*` pointer registered via JNI (`set_android_asset_manager`).
+/// Caller must keep the underlying Java `AssetManager` alive via a JNI GlobalRef.
+pub static ANDROID_ASSET_MANAGER: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
 
 // Global logging level: 0=Off, 1=Error, 2=Warn, 3=Info, 4=Debug
 pub static VERBOSE: AtomicU8 = AtomicU8::new(0);

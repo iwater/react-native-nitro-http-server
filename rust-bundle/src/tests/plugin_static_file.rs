@@ -571,3 +571,76 @@ async fn test_directory_listing_escapes_html_and_encodes_links() {
 
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[tokio::test]
+async fn test_static_file_range_requests() {
+    let root = t13_root("range");
+    std::fs::write(root.join("data.bin"), b"0123456789").unwrap();
+
+    let plugin = StaticFilePlugin::new("/s".to_string(), root.clone());
+
+    // 1. Full GET includes Accept-Ranges: bytes
+    let req_full = Request::builder()
+        .uri("/s/data.bin")
+        .method("GET")
+        .body(Body::empty())
+        .unwrap();
+    let resp_full = match plugin.handle_request(req_full).await.unwrap() {
+        crate::plugins::PluginAction::Handled(r) => r,
+        _ => panic!("expected handled"),
+    };
+    assert_eq!(resp_full.status(), 200);
+    assert_eq!(resp_full.headers().get("accept-ranges").unwrap(), "bytes");
+    assert_eq!(resp_full.headers().get("content-length").unwrap(), "10");
+
+    // 2. Partial GET bytes=2-5 -> 206
+    let req_part = Request::builder()
+        .uri("/s/data.bin")
+        .method("GET")
+        .header("range", "bytes=2-5")
+        .body(Body::empty())
+        .unwrap();
+    let resp_part = match plugin.handle_request(req_part).await.unwrap() {
+        crate::plugins::PluginAction::Handled(r) => r,
+        _ => panic!("expected handled"),
+    };
+    assert_eq!(resp_part.status(), 206);
+    assert_eq!(resp_part.headers().get("accept-ranges").unwrap(), "bytes");
+    assert_eq!(resp_part.headers().get("content-range").unwrap(), "bytes 2-5/10");
+    assert_eq!(resp_part.headers().get("content-length").unwrap(), "4");
+    let body = hyper::body::to_bytes(resp_part.into_body()).await.unwrap();
+    assert_eq!(&body[..], b"2345");
+
+    // 3. Suffix range HEAD bytes=-3 -> 206 with empty body
+    let req_head = Request::builder()
+        .uri("/s/data.bin")
+        .method("HEAD")
+        .header("range", "bytes=-3")
+        .body(Body::empty())
+        .unwrap();
+    let resp_head = match plugin.handle_request(req_head).await.unwrap() {
+        crate::plugins::PluginAction::Handled(r) => r,
+        _ => panic!("expected handled"),
+    };
+    assert_eq!(resp_head.status(), 206);
+    assert_eq!(resp_head.headers().get("content-range").unwrap(), "bytes 7-9/10");
+    assert_eq!(resp_head.headers().get("content-length").unwrap(), "3");
+    let body = hyper::body::to_bytes(resp_head.into_body()).await.unwrap();
+    assert!(body.is_empty());
+
+    // 4. Unsatisfiable range bytes=20- -> 416
+    let req_416 = Request::builder()
+        .uri("/s/data.bin")
+        .method("GET")
+        .header("range", "bytes=20-")
+        .body(Body::empty())
+        .unwrap();
+    let resp_416 = match plugin.handle_request(req_416).await.unwrap() {
+        crate::plugins::PluginAction::Handled(r) => r,
+        _ => panic!("expected handled"),
+    };
+    assert_eq!(resp_416.status(), 416);
+    assert_eq!(resp_416.headers().get("content-range").unwrap(), "bytes */10");
+
+    std::fs::remove_dir_all(&root).ok();
+}

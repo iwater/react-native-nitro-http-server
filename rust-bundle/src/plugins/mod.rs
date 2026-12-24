@@ -8,6 +8,7 @@ pub mod manager;
 pub mod webdav;
 pub mod zip_mount;
 pub mod static_file;
+pub mod asset_mount;
 pub mod upload;
 pub mod buffer_upload;
 pub mod rewrite;
@@ -122,6 +123,90 @@ pub fn inject_custom_headers(resp: &mut Response<Body>, headers: &HashMap<String
                 resp.headers_mut().insert(name, value);
             }
             _ => crate::log_warn!("Ignoring invalid custom header: {}: {}", k, v),
+        }
+    }
+}
+
+/// Result of parsing a single HTTP `Range: bytes=...` header against a known resource size.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ByteRange {
+    /// No applicable single byte-range (missing, non-bytes unit, malformed, or multi-range).
+    /// Callers should respond with `200 OK` and the full representation.
+    None,
+    /// Inclusive byte range `[start, end]` where `start <= end < total_len`.
+    Satisfiable { start: u64, end: u64 },
+    /// Syntactically valid single byte-range that cannot be satisfied for `total_len`.
+    /// Callers should respond with `416 Range Not Satisfiable` and `Content-Range: bytes */<total_len>`.
+    Unsatisfiable,
+}
+
+/// Parse an HTTP `Range` header for a single `bytes=` range.
+pub fn parse_byte_range(range_header: Option<&str>, total_len: u64) -> ByteRange {
+    let Some(raw) = range_header else {
+        return ByteRange::None;
+    };
+    let trimmed = raw.trim();
+    let Some(spec) = trimmed.strip_prefix("bytes=") else {
+        return ByteRange::None;
+    };
+    let spec = spec.trim();
+    // Multi-range requests are not supported; ignore and return full 200 OK.
+    if spec.contains(',') {
+        return ByteRange::None;
+    }
+    let Some((start_str, end_str)) = spec.split_once('-') else {
+        return ByteRange::None;
+    };
+    let start_str = start_str.trim();
+    let end_str = end_str.trim();
+
+    if start_str.is_empty() && end_str.is_empty() {
+        return ByteRange::None;
+    }
+
+    if total_len == 0 {
+        return ByteRange::Unsatisfiable;
+    }
+
+    if start_str.is_empty() {
+        // Suffix byte-range-spec: `bytes=-N`
+        let Ok(suffix) = end_str.parse::<u64>() else {
+            return ByteRange::None;
+        };
+        if suffix == 0 {
+            return ByteRange::Unsatisfiable;
+        }
+        let start = total_len.saturating_sub(suffix);
+        return ByteRange::Satisfiable {
+            start,
+            end: total_len - 1,
+        };
+    }
+
+    let Ok(start) = start_str.parse::<u64>() else {
+        return ByteRange::None;
+    };
+
+    if start >= total_len {
+        return ByteRange::Unsatisfiable;
+    }
+
+    if end_str.is_empty() {
+        // Open-ended range: `bytes=start-`
+        ByteRange::Satisfiable {
+            start,
+            end: total_len - 1,
+        }
+    } else {
+        let Ok(end) = end_str.parse::<u64>() else {
+            return ByteRange::None;
+        };
+        if end < start {
+            return ByteRange::None;
+        }
+        ByteRange::Satisfiable {
+            start,
+            end: end.min(total_len - 1),
         }
     }
 }

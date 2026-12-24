@@ -174,6 +174,11 @@ const config = {
       }
     },
     {
+      type: 'asset',
+      path: '/web',
+      prefix: 'Web.bundle/waggle' // 只读内置资源（Android APK assets / iOS MainBundle 资源目录）
+    },
+    {
       type: 'upload',
       path: '/upload',
       temp_dir: RNFS.CachesDirectoryPath + '/uploads'
@@ -212,10 +217,32 @@ const server = await createConfigServer(8080, async (request) => {
 // - 通过 http://localhost:8080/webdav 访问 WebDAV
 // - 通过 http://localhost:8080/archive 访问 zip 文件内容
 // - 如果缺少索引文件，可以浏览目录
-// - 访问 staticDir 中的静态文件
+// - 访问 staticDir 中的静态文件（支持 HTTP Range 206/416）
+// - 通过 http://localhost:8080/web 零拷贝访问内置资源（Android/iOS 统一 API，支持 Range 206/416）
 // - 获得动态 API 响应
 // - 通过 ws://localhost:8080/ws 连接 WebSocket
 ```
+
+### App 内置资源挂载（`asset` Mount）
+
+直接提供打包在 App 内的只读前端资源或媒体文件，无需先复制到 Documents/缓存目录：
+
+```typescript
+const server = await createConfigServer(1234, handler, {
+  mounts: [
+    {
+      type: 'asset',
+      path: '/',
+      prefix: 'Web.bundle/waggle',
+      default_index: ['index.html', 'index.htm'], // 可选
+    },
+  ],
+});
+```
+
+- **Android**：通过 `AAssetManager` 直接零拷贝读取 APK `assets/`（`NitroHttpServerPackage` 会自动使用 `ApplicationContext.getAssets()` 完成注册）。若音视频等大文件需要 `Range`（206）分段读取，请在业务 App 的 `android/app/build.gradle` 中为对应后缀配置 `noCompress`。
+- **iOS / Mac Catalyst**：内部自动映射到以 `<MainBundle 资源目录>/<prefix>` 为根目录的 `static` mount。
+- 支持 `GET`、`HEAD`、`default_index` 回退、自定义 `headers`、路径穿越拦截、隐藏文件屏蔽（`show_hidden` 默认 `false`），以及单段 `Range` 请求（`206 Partial Content` / `416 Range Not Satisfiable`，响应含 `Accept-Ranges: bytes`）。
 
 ### CORS 与挂载点自定义响应头
 
@@ -729,7 +756,7 @@ interface CorsConfig {
   max_age?: number;       // preflight 缓存秒数
 }
 
-type Mountable = WebDavMount | ZipMount | StaticMount | UploadMount | BufferUploadMount | RewriteMount | WebSocketMount;
+type Mountable = WebDavMount | ZipMount | StaticMount | AssetMount | UploadMount | BufferUploadMount | RewriteMount | WebSocketMount;
 
 // 除 RewriteMount 外，所有挂载点还支持：
 headers?: Record<string, string>; // 自定义响应头，可覆盖插件默认头（对 rewrite/websocket/upload mount 为无操作）
@@ -780,8 +807,34 @@ type WebSocketConnectionHandler = (
   ws: ServerWebSocket, 
   request: WebSocketConnectionRequest
 ) => void;
-```
 
+interface RewriteRule {
+  pattern: string;      // 正则表达式
+  replacement: string;  // 替换目标（支持 $1、$2 等捕获组）
+}
+
+interface StaticMount {
+  type: 'static';
+  path: string;      // 挂载点，如 "/images"
+  root: string;      // 本地文件系统目录
+  dir_list?: DirListConfig;
+  default_index?: string[];
+  // 支持 GET、HEAD 以及 HTTP Range 请求（206 Partial Content / 416 Range Not Satisfiable）
+}
+
+interface AssetMount {
+  type: 'asset';
+  path: string;             // 挂载点，如 "/" 或 "/web"
+  prefix: string;           // APK assets/（Android）或 MainBundle 资源目录（iOS）内的相对前缀
+  default_index?: string[]; // 默认首页文件名（默认 ['index.html', 'index.htm']）
+  show_hidden?: boolean;    // 是否允许访问隐藏文件/目录（默认 false）
+  // 支持 GET、HEAD 以及 HTTP Range 请求（206 Partial Content / 416 Range Not Satisfiable）
+}
+
+interface DirListConfig {
+  enabled: boolean;        // 启用目录列表
+  show_hidden?: boolean;   // 显示隐藏文件（默认 false）
+}
 ```
 
 #### RequestHandler

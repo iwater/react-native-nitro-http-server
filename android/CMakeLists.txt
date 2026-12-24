@@ -32,5 +32,6 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/../nitrogen/generated/android/RNHttpServer+a
 target_link_directories(${PACKAGE_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/libs/${ANDROID_ABI})
 target_link_libraries(${PACKAGE_NAME} 
     rn_http_server
+    android
     log
 )

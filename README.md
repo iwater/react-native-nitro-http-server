@@ -178,6 +178,11 @@ const config = {
       }
     },
     {
+      type: 'asset',
+      path: '/web',
+      prefix: 'Web.bundle/waggle' // Read-only bundled assets (Android APK assets / iOS MainBundle resources)
+    },
+    {
       type: 'upload',
       path: '/upload',
       temp_dir: RNFS.CachesDirectoryPath + '/uploads'
@@ -216,10 +221,32 @@ const server = await createConfigServer(8080, async (request) => {
 // - Access WebDAV at http://localhost:8080/webdav
 // - Access zip content at http://localhost:8080/archive
 // - Browse directories if index file is missing
-// - Static files from staticDir
+// - Static files from staticDir (supports HTTP Range 206/416)
+// - Bundled app assets at http://localhost:8080/web (zero-copy on both Android and iOS, supports Range 206/416)
 // - Dynamic API responses
 // - WebSocket at ws://localhost:8080/ws
 ```
+
+### App-Bundled Assets (`asset` Mount)
+
+Serve read-only frontend bundles or media packaged inside the app without copying files to the Documents/cache directory:
+
+```typescript
+const server = await createConfigServer(1234, handler, {
+  mounts: [
+    {
+      type: 'asset',
+      path: '/',
+      prefix: 'Web.bundle/waggle',
+      default_index: ['index.html', 'index.htm'], // optional
+    },
+  ],
+});
+```
+
+- **Android**: reads directly from APK `assets/` via `AAssetManager` (auto-registered from `ApplicationContext.getAssets()` inside `NitroHttpServerPackage`). For large media files using `Range` (206) requests, configure `noCompress` for those extensions in your app's `android/app/build.gradle`.
+- **iOS / Mac Catalyst**: automatically maps to a `static` mount rooted at `<MainBundle resources>/<prefix>`.
+- Supports `GET`, `HEAD`, `default_index` fallback, custom `headers`, path-traversal protection, hidden-file blocking (`show_hidden` defaults to `false`), and single byte-range `Range` requests (`206 Partial Content` / `416 Range Not Satisfiable` with `Accept-Ranges: bytes`).
 
 ### CORS and Per-Mount Custom Headers
 
@@ -738,7 +765,7 @@ interface CorsConfig {
   max_age?: number;       // preflight cache duration in seconds
 }
 
-type Mountable = WebDavMount | ZipMount | StaticMount | UploadMount | BufferUploadMount | RewriteMount | WebSocketMount;
+type Mountable = WebDavMount | ZipMount | StaticMount | AssetMount | UploadMount | BufferUploadMount | RewriteMount | WebSocketMount;
 
 // All mounts except RewriteMount also accept:
 headers?: Record<string, string>; // Custom response headers; overrides plugin default headers (no-op for rewrite/websocket/upload mounts)
@@ -801,6 +828,16 @@ interface StaticMount {
   root: string;      // Local file system directory
   dir_list?: DirListConfig;
   default_index?: string[];
+  // Supports GET, HEAD, and HTTP byte-range requests (206 Partial Content / 416 Range Not Satisfiable)
+}
+
+interface AssetMount {
+  type: 'asset';
+  path: string;             // Mount path, e.g., "/" or "/web"
+  prefix: string;           // Directory prefix inside APK assets/ (Android) or MainBundle resources (iOS)
+  default_index?: string[]; // Default index filenames (default: ['index.html', 'index.htm'])
+  show_hidden?: boolean;    // Allow serving dotfiles / dot-directories (default: false)
+  // Supports GET, HEAD, and HTTP byte-range requests (206 Partial Content / 416 Range Not Satisfiable)
 }
 
 type MimeTypesConfig = Record<string, string>;

@@ -119,6 +119,13 @@ bool end_response(const char* request_id, int status_code, const char* headers_j
 ///   or NULL / "false" to disable.
 void set_cors_config(const char* config_json);
 
+/// Register the Android `AAssetManager*` pointer for `type: "asset"` mounts.
+/// No-op on non-Android platforms.
+///
+/// @param asset_manager Pointer returned by `AAssetManager_fromJava`, kept alive
+///   via a JNI GlobalRef on the caller side (or NULL to clear).
+void set_android_asset_manager(void* asset_manager);
+
 // ==================== WebSocket API ====================
 
 typedef struct WebSocketEvent {

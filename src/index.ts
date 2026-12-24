@@ -850,7 +850,7 @@ export function setCorsConfig(config: boolean | CorsConfig): void {
   HttpServerModule.setCorsConfig(JSON.stringify(config ?? false))
 }
 
-export type { HttpRequest, ServerConfig, CorsConfig, DirListConfig, Mountable, WebDavMount, ZipMount, StaticMount, UploadMount, BufferUploadMount, RewriteMount, RewriteRule, WebSocketMount, WebSocketEvent, WebSocketEventType, WebSocketHandler } from './HttpServer.nitro'
+export type { HttpRequest, ServerConfig, CorsConfig, DirListConfig, Mountable, WebDavMount, ZipMount, StaticMount, AssetMount, UploadMount, BufferUploadMount, RewriteMount, RewriteRule, WebSocketMount, WebSocketEvent, WebSocketEventType, WebSocketHandler } from './HttpServer.nitro'
 
 export { HttpServerModule }
 

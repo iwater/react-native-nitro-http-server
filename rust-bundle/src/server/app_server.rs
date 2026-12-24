@@ -22,6 +22,7 @@ use crate::plugins::manager::PluginManager;
 use crate::plugins::webdav::WebDavPlugin;
 use crate::plugins::zip_mount::ZipMountPlugin;
 use crate::plugins::static_file::StaticFilePlugin;
+use crate::plugins::asset_mount::{AssetMountPlugin, normalize_prefix};
 use crate::plugins::upload::UploadPlugin;
 use crate::plugins::buffer_upload::BufferUploadPlugin;
 use crate::plugins::rewrite::RewritePlugin;
@@ -159,6 +160,15 @@ impl AppHttpServer {
                                 plugin_manager.register_plugin(Box::new(plugin));
                                 crate::log_info!("Mounted Static: {} -> {}", path, root);
                             }
+                        },
+                        "asset" => {
+                            let prefix = mount.get("prefix").and_then(|v| v.as_str()).unwrap_or("");
+                            let plugin = AssetMountPlugin::new(path.to_string(), prefix.to_string());
+                            if let Err(e) = plugin.on_load(mount) {
+                                crate::log_error!("Failed to configure Asset plugin: {}", e);
+                            }
+                            plugin_manager.register_plugin(Box::new(plugin));
+                            crate::log_info!("Mounted Asset: {} -> {}", path, normalize_prefix(prefix));
                         },
                         "upload" => {
                             if let Some(temp_dir) = mount.get("temp_dir").and_then(|v| v.as_str()) {

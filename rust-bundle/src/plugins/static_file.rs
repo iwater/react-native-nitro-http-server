@@ -82,23 +82,61 @@ impl StaticFilePlugin {
         cfg.canonical_root.clone()
     }
 
-    /// Stream the file body on GET or return headers only on HEAD, with explicit Content-Length.
-    async fn file_response(path: &Path, is_head: bool) -> Result<Response<Body>, anyhow::Error> {
+    /// Stream the file body on GET or return headers only on HEAD, supporting HTTP byte ranges (206).
+    pub(crate) async fn file_response(
+        path: &Path,
+        is_head: bool,
+        range_header: Option<&str>,
+    ) -> Result<Response<Body>, anyhow::Error> {
+        use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
         let metadata = tokio::fs::metadata(path).await?;
+        let total_len = metadata.len();
         let content_type = get_content_type(path);
 
-        let body = if is_head {
-            Body::empty()
-        } else {
-            let file = tokio::fs::File::open(path).await?;
-            Body::wrap_stream(tokio_util::io::ReaderStream::new(file))
-        };
+        match super::parse_byte_range(range_header, total_len) {
+            super::ByteRange::Unsatisfiable => Ok(Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header("Content-Type", content_type)
+                .header("Accept-Ranges", "bytes")
+                .header("Content-Range", format!("bytes */{}", total_len))
+                .body(Body::empty())?),
+            super::ByteRange::Satisfiable { start, end } => {
+                let slice_len = end - start + 1;
+                let body = if is_head {
+                    Body::empty()
+                } else {
+                    let mut file = tokio::fs::File::open(path).await?;
+                    if start > 0 {
+                        file.seek(std::io::SeekFrom::Start(start)).await?;
+                    }
+                    Body::wrap_stream(tokio_util::io::ReaderStream::new(file.take(slice_len)))
+                };
 
-        Ok(Response::builder()
-            .status(StatusCode::OK)
-            .header("Content-Type", content_type)
-            .header("Content-Length", metadata.len())
-            .body(body)?)
+                Ok(Response::builder()
+                    .status(StatusCode::PARTIAL_CONTENT)
+                    .header("Content-Type", content_type)
+                    .header("Accept-Ranges", "bytes")
+                    .header("Content-Range", format!("bytes {}-{}/{}", start, end, total_len))
+                    .header("Content-Length", slice_len)
+                    .body(body)?)
+            }
+            super::ByteRange::None => {
+                let body = if is_head {
+                    Body::empty()
+                } else {
+                    let file = tokio::fs::File::open(path).await?;
+                    Body::wrap_stream(tokio_util::io::ReaderStream::new(file))
+                };
+
+                Ok(Response::builder()
+                    .status(StatusCode::OK)
+                    .header("Content-Type", content_type)
+                    .header("Accept-Ranges", "bytes")
+                    .header("Content-Length", total_len)
+                    .body(body)?)
+            }
+        }
     }
 }
 
@@ -201,6 +239,11 @@ impl StaticFilePlugin {
         let mut config = self.config.lock().unwrap().clone();
         let path = req.uri().path().to_string();
         let is_head = req.method() == hyper::Method::HEAD;
+        let range_header = req
+            .headers()
+            .get(hyper::header::RANGE)
+            .and_then(|v| v.to_str().ok())
+            .map(String::from);
 
         let sanitized_path = super::resolve_relative(&config.mount_path, &path);
         let file_path = config.root_dir.join(&sanitized_path);
@@ -234,14 +277,14 @@ impl StaticFilePlugin {
 
             if canonical_file.is_file() {
                 return Ok(super::PluginAction::Handled(
-                    Self::file_response(&canonical_file, is_head).await?
+                    Self::file_response(&canonical_file, is_head, range_header.as_deref()).await?
                 ));
             } else if canonical_file.is_dir() {
                 for index_name in &config.default_index {
                     let index_path = canonical_file.join(index_name);
                     if index_path.is_file() {
                         return Ok(super::PluginAction::Handled(
-                            Self::file_response(&index_path, is_head).await?
+                            Self::file_response(&index_path, is_head, range_header.as_deref()).await?
                         ));
                     }
                 }
@@ -257,7 +300,7 @@ impl StaticFilePlugin {
                     let index_path = canonical_root.join(index_name);
                     if index_path.is_file() {
                         return Ok(super::PluginAction::Handled(
-                            Self::file_response(&index_path, is_head).await?
+                            Self::file_response(&index_path, is_head, range_header.as_deref()).await?
                         ));
                     }
                 }
